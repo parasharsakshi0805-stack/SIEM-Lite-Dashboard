@@ -1,0 +1,82 @@
+/* Styles for the Phase 2 pages (Incidents, Incident detail, alert actions).
+   Uses the colour variables already defined in index.css. */
+
+.status-pill {
+  display: inline-flex;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+.status-open { color: #FFB3B3; border-color: rgba(255, 51, 102, 0.4); background: rgba(255, 51, 102, 0.08); }
+.status-acknowledged { color: #F5A623; border-color: rgba(245, 166, 35, 0.4); background: rgba(245, 166, 35, 0.08); }
+.status-resolved { color: #4ADE80; border-color: rgba(74, 222, 128, 0.35); background: rgba(74, 222, 128, 0.08); }
+
+.btn {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.btn:hover { border-color: var(--accent-cyan); background: rgba(0, 229, 255, 0.08); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { border-color: rgba(0, 229, 255, 0.5); color: var(--accent-cyan); }
+.btn-success { border-color: rgba(74, 222, 128, 0.5); color: #4ADE80; }
+.btn-success:hover { border-color: #4ADE80; background: rgba(74, 222, 128, 0.08); }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.tabs { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.tab {
+  font-family: inherit; font-size: 14px; font-weight: 500;
+  padding: 8px 18px; border-radius: 20px; cursor: pointer;
+  border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary);
+}
+.tab.active { color: var(--accent-cyan); border-color: rgba(0, 229, 255, 0.5); background: rgba(0, 229, 255, 0.08); }
+
+.incident-list { display: flex; flex-direction: column; gap: 16px; }
+.incident-card { display: block; text-decoration: none; color: inherit; padding: 24px 28px; }
+.incident-card:hover { border-color: rgba(0, 229, 255, 0.3); }
+.incident-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.incident-title { font-size: 1.15rem; font-weight: 600; flex: 1; min-width: 220px; }
+.incident-summary { color: var(--text-secondary); line-height: 1.55; margin-bottom: 14px; }
+.incident-meta { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); align-items: center; }
+.incident-meta .spacer { flex: 1; }
+
+.back-link { color: var(--accent-cyan); text-decoration: none; font-size: 14px; display: inline-block; margin-bottom: 12px; }
+.detail-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; margin-bottom: 24px; }
+@media (max-width: 900px) { .detail-grid { grid-template-columns: 1fr; } }
+.detail-story { font-size: 1.05rem; line-height: 1.65; }
+.next-steps { margin: 0; padding-left: 20px; line-height: 1.8; }
+.field-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); margin: 16px 0 6px; display: block; }
+.textarea { width: 100%; min-height: 90px; resize: vertical; box-sizing: border-box; }
+
+.timeline { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 2px solid var(--border-color); }
+.timeline li { position: relative; padding: 0 0 20px 22px; }
+.timeline li::before {
+  content: ''; position: absolute; left: -7px; top: 6px; width: 12px; height: 12px;
+  border-radius: 50%; background: var(--accent-cyan); box-shadow: var(--shadow-glow);
+}
+.timeline li.sev-critical::before { background: var(--severity-critical); box-shadow: var(--shadow-glow-critical); }
+.timeline li.sev-high::before { background: var(--severity-high); }
+.timeline li.sev-medium::before { background: var(--severity-medium); }
+.timeline-time { font-size: 12px; color: var(--text-secondary); }
+.timeline-source { font-size: 12px; color: var(--accent-purple); margin-left: 8px; }
+.timeline-reason { margin-top: 4px; line-height: 1.5; }
+
+.muted { color: var(--text-secondary); }
+.mono { font-family: monospace; color: var(--accent-cyan); }
+.empty-note { color: var(--text-secondary); font-size: 1rem; }
+.nav-count {
+  margin-left: 6px; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 700;
+  background: rgba(255, 0, 60, 0.2); color: #FFB3B3; border: 1px solid rgba(255, 0, 60, 0.4);
+}

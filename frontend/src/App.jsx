@@ -1,64 +1,72 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import api from './api';
 import Navbar from './components/Navbar';
 import Overview from './pages/Overview';
 import Anomalies from './pages/Anomalies';
+import Incidents from './pages/Incidents';
+import IncidentDetail from './pages/IncidentDetail';
 import Logs from './pages/Logs';
 import Login from './pages/Login';
 import './App.css';
 
+const POLL_MS = 10000; // refresh the dashboard data every 10 seconds
+
 function App() {
   const [stats, setStats] = useState(null);
   const [anomalies, setAnomalies] = useState([]);
+  const [incidents, setIncidents] = useState([]);
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  // Consider the user authenticated if a token is present. It might still
-  // be expired — the first API call will 401, and api.js's interceptor
-  // will clear it and redirect to /login automatically.
-const [isAuthenticated, setIsAuthenticated] = useState(false);
-const [checkingAuth, setCheckingAuth] = useState(true);
-
-useEffect(() => {
-  api.get('/auth/me')
-    .then(() => setIsAuthenticated(true))
-    .catch(() => setIsAuthenticated(false))
-    .finally(() => setCheckingAuth(false));
-}, []);
-
-const handleLogout = () => {
-  api.post('/auth/logout').finally(() => setIsAuthenticated(false));
-};
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
 
   useEffect(() => {
-    // Only fetch data if authenticated
-    if (!isAuthenticated) {
-      setLoading(false);
-      return;
-    }
+    api.get('/auth/me')
+      .then(() => setIsAuthenticated(true))
+      .catch(() => setIsAuthenticated(false))
+      .finally(() => setCheckingAuth(false));
+  }, []);
 
-    setLoading(true);
-    Promise.all([
+  const handleLogout = () => {
+    api.post('/auth/logout').finally(() => setIsAuthenticated(false));
+  };
+
+  // One function that (re)loads everything. Pages call it after an action
+  // (Acknowledge, Resolve...) so the numbers update straight away.
+  const loadData = useCallback(() => {
+    return Promise.all([
       api.get('/logs/stats'),
       api.get('/anomalies?limit=500'),
-      api.get('/logs/stats/timeline')
+      api.get('/logs/stats/timeline'),
+      api.get('/incidents?limit=200'),
     ])
-
-      .then(([statsRes, anomaliesRes, timelineRes]) => {
+      .then(([statsRes, anomaliesRes, timelineRes, incidentsRes]) => {
         setStats(statsRes.data);
         setAnomalies(anomaliesRes.data);
         setTimeline(timelineRes.data);
+        setIncidents(incidentsRes.data);
         setError(null);
       })
       .catch((err) => {
         setError('Failed to fetch dashboard data. Is the backend running?');
         console.error(err);
-      })
-      .finally(() => setLoading(false));
-  }, [isAuthenticated]);
+      });
+  }, []);
 
-  if (checkingAuth || (loading && !stats && isAuthenticated))  {
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      return undefined;
+    }
+    setLoading(true);
+    loadData().finally(() => setLoading(false));
+    const timer = setInterval(loadData, POLL_MS);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, loadData]);
+
+  if (checkingAuth || (loading && !stats && isAuthenticated)) {
     return (
       <div className="loading-container">
         <div className="spinner"></div>
@@ -67,11 +75,15 @@ const handleLogout = () => {
     );
   }
 
+  const guard = (element) => (isAuthenticated ? element : <Navigate to="/login" />);
+
   return (
     <Router>
       <div className="dashboard-container">
-        {isAuthenticated && <Navbar onLogout={handleLogout} />}
-        
+        {isAuthenticated && (
+          <Navbar onLogout={handleLogout} openIncidents={stats?.summary?.open_incidents ?? 0} />
+        )}
+
         {error && isAuthenticated && (
           <div className="error-banner">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -83,26 +95,17 @@ const handleLogout = () => {
           </div>
         )}
 
-        <div className={isAuthenticated ? "page-wrapper" : ""}>
+        <div className={isAuthenticated ? 'page-wrapper' : ''}>
           <Routes>
-            <Route 
-              path="/login" 
-              element={
-                isAuthenticated ? <Navigate to="/" /> : <Login onLogin={() => setIsAuthenticated(true)} />
-              } 
+            <Route
+              path="/login"
+              element={isAuthenticated ? <Navigate to="/" /> : <Login onLogin={() => setIsAuthenticated(true)} />}
             />
-            <Route 
-              path="/" 
-              element={isAuthenticated ? <Overview stats={stats} timeline={timeline} /> : <Navigate to="/login" />}
-            />
-            <Route 
-              path="/anomalies" 
-              element={isAuthenticated ? <Anomalies anomalies={anomalies} /> : <Navigate to="/login" />} 
-            />
-            <Route 
-              path="/logs" 
-              element={isAuthenticated ? <Logs /> : <Navigate to="/login" />} 
-            />
+            <Route path="/" element={guard(<Overview stats={stats} timeline={timeline} />)} />
+            <Route path="/incidents" element={guard(<Incidents incidents={incidents} onChange={loadData} />)} />
+            <Route path="/incidents/:id" element={guard(<IncidentDetail onChange={loadData} />)} />
+            <Route path="/anomalies" element={guard(<Anomalies anomalies={anomalies} onChange={loadData} />)} />
+            <Route path="/logs" element={guard(<Logs />)} />
           </Routes>
         </div>
       </div>

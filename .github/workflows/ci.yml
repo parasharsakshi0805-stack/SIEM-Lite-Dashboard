@@ -21,12 +21,41 @@ jobs:
         working-directory: ./backend
         run: |
           pip install -r requirements.txt
-          pip install pytest fakeredis
+          # httpx is needed by FastAPI's TestClient (the API tests)
+          pip install pytest fakeredis httpx
 
       - name: Backend tests
         working-directory: ./backend
         run: python -m pytest -v
 
+      - name: Detection quality report
+        working-directory: ./backend
+        run: python evaluate.py --runs 5 --out evaluation_report.md > /dev/null
+
+      - name: Upload detection quality report
+        uses: actions/upload-artifact@v4
+        with:
+          name: detection-quality-report
+          path: backend/evaluation_report.md
+
       - name: Agent tests
         working-directory: ./agent
         run: python -m pytest -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: npm ci
+
+      - name: Build (fails if any page has a syntax or import error)
+        working-directory: ./frontend
+        run: npm run build

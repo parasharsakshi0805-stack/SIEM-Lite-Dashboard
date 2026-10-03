@@ -1,14 +1,15 @@
 """
 worker.py -- the background process that turns queued logs into stored logs + alerts.
 
-Life of a log, step by step:
+Life of a log, step by step (Phase 2 adds step 5):
   1. API puts it in the Redis stream.
   2. This worker reads a batch (it stays "pending" in Redis, not deleted).
   3. Saves the batch to Postgres.
   4. Runs three detectors: sliding window, rules (compromise/spray), ML.
-  5. Saves any alerts and COMMITS (logs and alerts together, or neither).
-  6. Only now tells Redis "ACK, done" -- and deletes the entries.
-If the worker dies between 2 and 6, the batch is still pending and is retried.
+  5. Groups the alerts into incidents (one attack = one incident).
+  6. Saves alerts + incidents and COMMITS (all together, or none).
+  7. Only now tells Redis "ACK, done" -- and deletes the entries.
+If the worker dies before step 7, the batch is still pending and is retried.
 
 IMPORTANT: run exactly ONE worker. The detectors keep their memory inside this
 process, so a second worker would only see half of each IP's events.
@@ -21,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 import joblib
 import pandas as pd
 
+import incidents
 import log_queue as q
 from database import SessionLocal
 from detector import SlidingWindowDetector
@@ -137,6 +139,7 @@ def ml_alerts(rows):
                 # "low" until the evaluation harness (Phase 3) proves how precise ML is.
                 "severity": "low",
                 "source": "ml",
+                "timestamp": rows[i]["timestamp"],
                 "details": {"features": {c: float(features.iloc[i][c]) for c in FEATURE_COLUMNS}},
             })
     return found
@@ -162,6 +165,7 @@ def process_rows(db, rows):
                 "score": result["count"],
                 "severity": "medium",
                 "source": "sliding_window",
+                "timestamp": row["timestamp"],
                 "details": {"events_in_window": result["count"],
                             "window_seconds": detector.window_seconds,
                             "threshold": result["threshold"]},
@@ -179,6 +183,7 @@ def process_rows(db, rows):
                 "score": alert.score,
                 "severity": alert.severity,
                 "source": f"rule:{alert.rule}",
+                "timestamp": row["timestamp"],
                 "details": alert.details,
             })
 
@@ -186,10 +191,21 @@ def process_rows(db, rows):
     if ml_model is not None:
         alerts.extend(ml_alerts(rows))
 
+    # 4) group alerts into incidents (see incidents.py), then save everything
+    touched = set()
     if alerts:
+        alerts.sort(key=lambda a: a["timestamp"])     # oldest first, so stories build in order
+        for alert in alerts:
+            incident = incidents.assign(db, alert)
+            alert["incident_id"] = incident.id if incident else None
+            alert["status"] = incident.status if incident else "open"
+            if incident:
+                touched.add(incident.id)
         db.bulk_insert_mappings(Anomaly, alerts)
-    db.commit()                                   # logs + alerts saved together
-    print(f"Saved {len(rows)} logs, {len(alerts)} alerts")
+        for incident_id in touched:
+            incidents.refresh(db, incident_id)        # rewrite title / story from the saved alerts
+    db.commit()                                   # logs + alerts + incidents saved together
+    print(f"Saved {len(rows)} logs, {len(alerts)} alerts, {len(touched)} incidents touched")
 
 
 # ------------------------------------------------------------ queue loop

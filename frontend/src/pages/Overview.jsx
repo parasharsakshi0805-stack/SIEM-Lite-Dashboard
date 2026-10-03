@@ -52,8 +52,12 @@ export default function Overview({ stats, timeline }) {
           <span className="stat-value">{summary.total_logs ?? 0}</span>
         </div>
         <div className="stat-card stat-card-warning">
-          <span className="stat-label">Active Anomalies</span>
-          <span className="stat-value">{summary.total_anomalies ?? 0}</span>
+          <span className="stat-label">Open Incidents</span>
+          <span className="stat-value">{summary.open_incidents ?? 0}</span>
+        </div>
+        <div className="stat-card stat-card-warning">
+          <span className="stat-label">Open Alerts</span>
+          <span className="stat-value">{summary.open_anomalies ?? 0}</span>
         </div>
         <div className="stat-card stat-card-critical">
           <span className="stat-label">Critical Events</span>

@@ -8,7 +8,6 @@ class LogCreate(BaseModel):
     severity: str
     raw_message: str
     tenant_id: Optional[str] = "default"
-    # NEW (all optional, so old clients and old scripts keep working):
     timestamp: Optional[datetime] = None            # when the event really happened
     username: Optional[str] = Field(default=None, max_length=128)
     host: Optional[str] = Field(default=None, max_length=128)
@@ -25,6 +24,16 @@ class LogResponse(BaseModel):
     username: Optional[str] = None
     host: Optional[str] = None
     outcome: Optional[str] = None
+
+
+class AlertUpdate(BaseModel):
+    """
+    NEW (Phase 2). Body of PATCH /incidents/{id} and PATCH /anomalies/{id}.
+    Every field is optional: send only what you want to change.
+    """
+    status: Optional[Literal["open", "acknowledged", "resolved"]] = None
+    assignee: Optional[str] = Field(default=None, max_length=128)
+    notes: Optional[str] = Field(default=None, max_length=4000)
 
 
 class Token(BaseModel):
