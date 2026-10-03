@@ -58,7 +58,7 @@ class Attack:
 @dataclass
 class Trap:
     """Harmless behaviour that looks suspicious. An alert here is a FALSE alarm."""
-    kind: str                                # "typo" or "office_rush"
+    kind: str                                # "typo", "office_rush" or "stale_credentials"
     ip: str
     start: datetime
     end: datetime
@@ -219,6 +219,17 @@ def _typo(rng, regular_ips, start_s):
     return events, Trap("typo", ip, _at(start_s), _at(t))
 
 
+def _stale_credentials(rng, regular_ips, start_s):
+    """
+    A misconfigured service (cron job, backup script) keeps retrying an OLD password
+    every ~5 minutes for an hour or two. Not an attacker, but to a slow-burn detector
+    it looks identical. Included so the benchmark shows what that rule really costs.
+    """
+    ip = rng.choice(regular_ips)
+    events, t = _failures(rng, ip, start_s, rng.randint(12, 24), (280, 320), ["deploy"], severity="medium")
+    return events, Trap("stale_credentials", ip, _at(start_s), _at(t))
+
+
 def _office_rush(rng, regular_ips):
     """9am: a whole office behind ONE shared IP logs in within a minute or two. NOT an attack."""
     ip = rng.choice(regular_ips)
@@ -241,7 +252,7 @@ def build_baseline(seed, sessions=550):
     return Scenario(events=events)
 
 
-def build_scenario(seed, attacks_per_kind=2, typo_traps=2, sessions=550):
+def build_scenario(seed, attacks_per_kind=2, typo_traps=2, stale_traps=1, sessions=550):
     """A normal day + planted attacks + traps, all with the answer key attached."""
     rng = random.Random(seed)
     pool = _IpPool(rng)
@@ -259,6 +270,10 @@ def build_scenario(seed, attacks_per_kind=2, typo_traps=2, sessions=550):
 
     for _ in range(typo_traps):
         events, trap = _typo(rng, regular, rng.randint(3600, 22 * 3600))
+        scenario.events.extend(events)
+        scenario.traps.append(trap)
+    for _ in range(stale_traps):
+        events, trap = _stale_credentials(rng, regular, rng.randint(3600, 20 * 3600))
         scenario.events.extend(events)
         scenario.traps.append(trap)
     events, trap = _office_rush(rng, regular)

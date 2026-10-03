@@ -102,6 +102,10 @@ def _step(alert):
         return f"{d.get('distinct_ips', '?')} different IPs attacked '{d.get('username', '?')}'"
     if alert.source == "sliding_window":
         return f"sent {d.get('events_in_window', '?')} events in {d.get('window_seconds', '?')}s (burst)"
+    if alert.source == "rule:slow_burn":
+        return f"kept failing logins slowly: {d.get('failures', '?')} over {int(d.get('span_seconds', 0)) // 60} minutes"
+    if alert.source == "rule:critical_event":
+        return f"reported a critical {str(d.get('event_type', 'event')).replace('_alert', '').replace('_', ' ')} event"
     return None   # ML alerts are summarised together, see build_story
 
 
@@ -115,10 +119,16 @@ def build_story(incident, alerts):
     if "rule:compromise" in sources:
         who = (first.details or {}).get("success_username")
         title = f"Likely compromise from {ip}" + (f" (logged in as '{who}')" if who else "")
+    elif "rule:critical_event" in sources:
+        crit = next(a for a in alerts if a.source == "rule:critical_event")
+        label = str((crit.details or {}).get("event_type", "event")).replace("_alert", "").replace("_", " ")
+        title = f"Critical {label} event from {ip}"
     elif "rule:distributed" in sources:
         title = f"Distributed attack on '{incident.entity.split(':', 1)[1]}'"
     elif "rule:spray" in sources:
         title = f"Credential spraying from {ip}"
+    elif "rule:slow_burn" in sources:
+        title = f"Slow brute force from {ip}"
     elif "sliding_window" in sources:
         title = f"Traffic burst from {ip}"
     else:

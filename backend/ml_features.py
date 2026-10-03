@@ -25,6 +25,13 @@ from detector import SlidingWindowDetector
 
 WINDOW_SECONDS = 60
 
+# What share of events the Isolation Forest treats as "unusual". train_model.py AND
+# the benchmark (evaluate.py) both read this one value, so they can never disagree.
+# Chosen from evidence (`python evaluate.py --sweep-ml`): at every setting the ML model
+# caught NOTHING the rules had not already caught, while 0.05 cost ~40 false alarms a
+# day and 0.01 costs ~11. Override per deployment with ML_CONTAMINATION.
+DEFAULT_CONTAMINATION = 0.01
+
 EVENT_TYPE_MAP = {
     "login_attempt": 0,
     "file_access": 1,

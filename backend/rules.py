@@ -13,9 +13,12 @@ event's own timestamp as "now" (never the wall clock). Two benefits:
   2. in Phase 3 the evaluation harness can replay labelled attacks through
      them at full speed to measure precision / recall.
 
-Two detector classes, three kinds of alert:
-  * CompromiseDetector -- N failed logins from an IP, then a success from that IP.
-  * SprayDetector      -- (a) one IP tries many usernames, (b) many IPs hit one username.
+Four detector classes:
+  * CompromiseDetector    -- N failed logins from an IP, then a success from that IP.
+                             (Phase 4: also a SLOW version over an hour.)
+  * SlowBurnDetector      -- (Phase 4) steady failed logins from one IP over a long time.
+  * SprayDetector         -- (a) one IP tries many usernames, (b) many IPs hit one username.
+  * CriticalEventDetector -- (Phase 4) a single critical event that is always worth a look.
 """
 from collections import Counter, deque
 from dataclasses import dataclass, field
@@ -33,6 +36,7 @@ class Event:
     username: Optional[str] = None
     host: Optional[str] = None
     log_id: Optional[int] = None      # DB id of this log, so the alert can point at it
+    severity: Optional[str] = None    # the log's own severity (the critical-event rule needs it)
 
 
 @dataclass
@@ -138,6 +142,11 @@ def _fmt_time(ts):
     return ts.strftime("%H:%M:%S") + " UTC"
 
 
+def _label(event_type):
+    """'malware_alert' -> 'malware'  (for human-readable sentences)."""
+    return event_type.replace("_alert", "").replace("_", " ")
+
+
 def _names(counter, limit=3):
     """'root, admin, ubuntu +3 more' from a Counter of usernames."""
     named = [(n, c) for n, c in counter.most_common() if n]
@@ -154,12 +163,21 @@ class CompromiseDetector:
 
     This is the highest-signal alert in the whole product, because it means the
     attack WORKED. Everything else (bursts, sprays) is "someone is knocking".
+
+    Two tiers, checked in this order when a login succeeds:
+      fast  5+ failures in the last 5 minutes   (a noisy, quick attack)
+      slow  10+ failures in the last hour       (Phase 4: a patient attacker who stays
+                                                 under the radar, one try every minute or two)
     """
 
-    def __init__(self, failure_threshold=5, window_seconds=300, cooldown_seconds=600):
+    def __init__(self, failure_threshold=5, window_seconds=300, cooldown_seconds=600,
+                 slow_failure_threshold=10, slow_window_seconds=3600):
         self.failure_threshold = failure_threshold
         self.window_seconds = window_seconds
-        self.failures = {}                         # ip -> _Window of usernames that failed
+        self.slow_failure_threshold = slow_failure_threshold     # None switches the slow tier off
+        self.slow_window_seconds = slow_window_seconds
+        self.failures = {}                         # ip -> _Window (last 5 min) of usernames that failed
+        self.slow_failures = {}                    # ip -> _Window (last hour)
         self.cooldown = _Cooldown(cooldown_seconds)
 
     def process(self, ev):
@@ -167,24 +185,32 @@ class CompromiseDetector:
             return []
 
         if ev.outcome == "failure":
-            window = self.failures.setdefault(ev.source_ip, _Window(self.window_seconds))
-            window.add(ev.ts, ev.username)          # remember who they failed as
+            self.failures.setdefault(ev.source_ip, _Window(self.window_seconds)).add(ev.ts, ev.username)
+            if self.slow_failure_threshold:
+                self.slow_failures.setdefault(ev.source_ip, _Window(self.slow_window_seconds)).add(ev.ts, ev.username)
             return []
 
         if ev.outcome != "success":
             return []
 
-        window = self.failures.get(ev.source_ip)
-        if window is None:
-            return []
-        window.evict(ev.ts)                          # drop failures older than the window
-        failures = len(window)
-        if failures < self.failure_threshold:
-            return []
-        if not self.cooldown.ready((ev.source_ip, ev.username), ev.ts):
-            return []
+        tiers = [("fast", self.failures, self.failure_threshold, self.window_seconds)]
+        if self.slow_failure_threshold:
+            tiers.append(("slow", self.slow_failures, self.slow_failure_threshold, self.slow_window_seconds))
 
-        # ---- build the story --------------------------------------------
+        for pattern, windows, threshold, seconds in tiers:
+            window = windows.get(ev.source_ip)
+            if window is None:
+                continue
+            window.evict(ev.ts)                      # drop failures older than this tier's window
+            if len(window) < threshold:
+                continue
+            if not self.cooldown.ready((ev.source_ip, ev.username), ev.ts):
+                return []                            # already alerted for this IP+user recently
+            return [self._alert(ev, window, pattern, seconds)]
+        return []
+
+    def _alert(self, ev, window, pattern, window_seconds):
+        failures = len(window)
         who = ev.username or "an unknown user"
         tried = Counter({n: c for n, c in window.counts.items() if n})
         distinct = len(tried)
@@ -201,7 +227,8 @@ class CompromiseDetector:
             target = f"all against '{who}'"
         else:
             target = f"{distinct} different usernames: {_names(tried)}"
-        reason = (f"Likely compromise: {ev.source_ip} failed to log in {failures} times "
+        prefix = "Likely compromise (slow attack)" if pattern == "slow" else "Likely compromise"
+        reason = (f"{prefix}: {ev.source_ip} failed to log in {failures} times "
                   f"({target}) over {_fmt_duration(duration)}, then succeeded as '{who}'.")
         if could_be_typo:
             reason += " This could also be the real user mistyping their password."
@@ -217,7 +244,7 @@ class CompromiseDetector:
                      f"Reset the password for '{who}' and end its active sessions.",
                      f"Block {ev.source_ip}, and confirm '{who}' really logs in from there."]
 
-        return [Alert(
+        return Alert(
             rule="compromise",
             severity=severity,
             source_ip=ev.source_ip,
@@ -225,6 +252,7 @@ class CompromiseDetector:
             score=80 if could_be_typo else 95,
             log_id=ev.log_id,
             details={
+                "pattern": pattern,                  # "fast" or "slow"
                 "failures": failures,
                 "distinct_usernames": distinct,
                 "usernames_tried": [n for n, _ in tried.most_common(5)],
@@ -233,14 +261,86 @@ class CompromiseDetector:
                 "first_failure_at": window.first_time().isoformat(),
                 "success_at": ev.ts.isoformat(),
                 "duration_seconds": int(duration),
-                "window_seconds": self.window_seconds,
+                "window_seconds": window_seconds,
                 "host": ev.host,
                 "next_steps": steps,
+            },
+        )
+
+    def prune(self, now):
+        _prune_windows(self.failures, now)
+        _prune_windows(self.slow_failures, now)
+        self.cooldown.prune(now)
+
+
+class SlowBurnDetector:
+    """
+    (Phase 4) A patient attacker: a failed login every minute or two, for a long
+    time. No 5-minute window ever sees more than a couple, so the fast rules stay
+    silent. This one looks at a whole HOUR per IP.
+
+    It only fires when the failures are SPREAD OUT (min_span_seconds). A fast
+    burst is the burst detector's job; keeping them separate stops two detectors
+    shouting about the same thing.
+
+    Honest trade-off: a misconfigured service retrying an old password every few
+    minutes looks exactly the same. That is a false alarm, but one worth
+    fixing, and the alert says so.
+    """
+
+    def __init__(self, failure_threshold=10, window_seconds=3600,
+                 min_span_seconds=600, cooldown_seconds=3600):
+        self.failure_threshold = failure_threshold
+        self.window_seconds = window_seconds
+        self.min_span_seconds = min_span_seconds
+        self.by_ip = {}                            # ip -> _Window (last hour) of usernames
+        self.cooldown = _Cooldown(cooldown_seconds)
+
+    def process(self, ev):
+        if ev.event_type != "login_attempt" or ev.outcome != "failure" or not ev.source_ip:
+            return []
+
+        window = self.by_ip.setdefault(ev.source_ip, _Window(self.window_seconds))
+        window.add(ev.ts, ev.username)
+        failures = len(window)
+        if failures < self.failure_threshold:
+            return []
+        span = (window.items[-1][0] - window.first_time()).total_seconds()
+        if span < self.min_span_seconds:
+            return []                                # too bunched up: that is a burst, not a slow burn
+        if not self.cooldown.ready(ev.source_ip, ev.ts):
+            return []
+
+        distinct = len([n for n in window.counts if n])
+        gap = int(span / max(failures - 1, 1))
+        return [Alert(
+            rule="slow_burn",
+            severity="medium",             # measured ~67% precise (a stale script looks identical), so not "high"
+            source_ip=ev.source_ip,
+            reason=(f"Slow brute force: {ev.source_ip} failed {failures} logins over "
+                    f"{_fmt_duration(span)} (about one every {gap}s)"
+                    + (f", trying {distinct} different usernames." if distinct > 1 else ".")),
+            score=85,
+            log_id=ev.log_id,
+            details={
+                "failures": failures,
+                "distinct_usernames": distinct,
+                "usernames_tried": [n for n, _ in window.counts.most_common(5) if n],
+                "span_seconds": int(span),
+                "seconds_between_attempts": gap,
+                "window_seconds": self.window_seconds,
+                "host": ev.host,
+                "next_steps": [
+                    f"Block {ev.source_ip}, and check whether it ever logged in successfully.",
+                    "If the logins use ONE account at a steady rhythm, check for a script, cron job "
+                    "or service still using an old password; that looks identical to an attack.",
+                    "Consider rate limiting or fail2ban for repeated failures from one IP.",
+                ],
             },
         )]
 
     def prune(self, now):
-        _prune_windows(self.failures, now)
+        _prune_windows(self.by_ip, now)
         self.cooldown.prune(now)
 
 
@@ -335,13 +435,55 @@ class SprayDetector:
         self.cooldown.prune(now)
 
 
+class CriticalEventDetector:
+    """
+    (Phase 4) Some single events are worth a human's attention on their own: no
+    pattern needed. By default that means a CRITICAL malware alert. (Not every
+    'critical' log: what counts as critical differs per system, and treating all of
+    them as incidents would flood the analyst.)
+    """
+
+    def __init__(self, event_types=("malware_alert",), cooldown_seconds=600):
+        self.event_types = tuple(event_types)
+        self.cooldown = _Cooldown(cooldown_seconds)
+
+    def process(self, ev):
+        if ev.severity != "critical" or ev.event_type not in self.event_types or not ev.source_ip:
+            return []
+        if not self.cooldown.ready((ev.source_ip, ev.event_type), ev.ts):
+            return []
+        label = _label(ev.event_type)
+        host = ev.host or "the host"
+        return [Alert(
+            rule="critical_event",
+            severity="high",
+            source_ip=ev.source_ip,
+            reason=f"Critical {label} event reported from {ev.source_ip}.",
+            score=90,
+            log_id=ev.log_id,
+            details={
+                "event_type": ev.event_type,
+                "host": ev.host,
+                "next_steps": [
+                    f"Investigate {host}: what raised this {label} alert, and is it confirmed?",
+                    f"If confirmed, isolate the machine and check what {ev.source_ip} connected to.",
+                    "Look for other alerts from the same IP in the last day.",
+                ],
+            },
+        )]
+
+    def prune(self, now):
+        self.cooldown.prune(now)
+
+
 class RuleEngine:
     """Runs every detector on every event and tidies memory now and then."""
 
     PRUNE_EVERY = 5000
 
     def __init__(self, detectors=None):
-        self.detectors = detectors if detectors is not None else [CompromiseDetector(), SprayDetector()]
+        self.detectors = detectors if detectors is not None else [
+            CompromiseDetector(), SlowBurnDetector(), SprayDetector(), CriticalEventDetector()]
         self._seen = 0
 
     def process(self, ev):

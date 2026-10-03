@@ -9,6 +9,8 @@ const SOURCE_LABELS = {
   'rule:compromise': 'Compromise rule',
   'rule:spray': 'Spray rule',
   'rule:distributed': 'Distributed rule',
+  'rule:slow_burn': 'Slow-burn rule',
+  'rule:critical_event': 'Critical-event rule',
   sliding_window: 'Burst detector',
   ml: 'ML model',
 };

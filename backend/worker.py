@@ -174,7 +174,8 @@ def process_rows(db, rows):
         # 2) rules: compromise / spray / distributed
         event = Event(ts=row["timestamp"], source_ip=row["source_ip"],
                       event_type=row["event_type"], outcome=row["outcome"],
-                      username=row["username"], host=row["host"], log_id=row["id"])
+                      username=row["username"], host=row["host"], log_id=row["id"],
+                      severity=row["severity"])
         for alert in rule_engine.process(event):
             alerts.append({
                 "log_id": alert.log_id,

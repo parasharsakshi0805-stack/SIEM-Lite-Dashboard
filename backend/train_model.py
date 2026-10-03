@@ -5,7 +5,9 @@ import pandas as pd
 from sklearn.ensemble import IsolationForest
 
 from database import engine
-from ml_features import FEATURE_COLUMNS, add_ip_rate, build_features
+import os
+
+from ml_features import DEFAULT_CONTAMINATION, FEATURE_COLUMNS, add_ip_rate, build_features
 
 MODEL_PATH = "isolation_forest_model.joblib"
 
@@ -24,9 +26,11 @@ def train():
     df = add_ip_rate(df)               # same counting logic the worker uses live
     features = build_features(df)
 
+    # ML_CONTAMINATION in the environment overrides the default in ml_features.py.
+    contamination = float(os.getenv("ML_CONTAMINATION", DEFAULT_CONTAMINATION))
     model = IsolationForest(
         n_estimators=100,
-        contamination=0.05,  # assume ~5% of data is anomalous
+        contamination=contamination,   # the share of events treated as "unusual"
         random_state=42,
     )
     model.fit(features)
@@ -38,9 +42,10 @@ def train():
         "features": FEATURE_COLUMNS,
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "rows": len(df),
+        "contamination": contamination,
     }
     joblib.dump(bundle, MODEL_PATH)
-    print(f"Model trained on {len(df)} rows and saved to {MODEL_PATH}")
+    print(f"Model trained on {len(df)} rows (contamination {contamination}) and saved to {MODEL_PATH}")
 
 
 if __name__ == "__main__":
