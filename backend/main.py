@@ -1,4 +1,4 @@
-﻿from fastapi import FastAPI, Depends, Query, HTTPException, Request , Response
+from fastapi import FastAPI, Depends, Query, HTTPException, Request , Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
@@ -118,7 +118,7 @@ def agent_ingest_logs_batch(logs: List[LogCreate], _: bool = Depends(verify_agen
 
 @app.get("/logs", response_model=List[LogResponse])
 def get_logs(
-    skip: int = 0,
+    skip: int = Query(default=0, ge=0, le=10000),
     limit: int = Query(default=50, ge=1, le=500),
     severity: Optional[str] = None,
     event_type: Optional[str] = None,

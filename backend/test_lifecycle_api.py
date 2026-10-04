@@ -104,6 +104,8 @@ def test_bad_input_is_rejected(client):
     assert client.patch("/anomalies/99999", json={"status": "open"}).status_code == 404
     assert client.get("/incidents/99999").status_code == 404
     assert client.get("/incidents?status=banana").status_code == 422
+    assert client.get("/logs?skip=10001").status_code == 422
+    assert client.get("/logs?skip=-1").status_code == 422
 
 
 def test_incident_detail_shows_only_that_ips_logs(client):
