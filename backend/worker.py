@@ -234,7 +234,7 @@ def handle_entries(entries):
         try:
             rows.append(clean_row(json.loads(fields["data"])))
         except Exception as exc:                  # unreadable log: keep it in the dead stream
-            redis_client.xadd(q.DEAD_STREAM, {"data": fields.get("data", ""), "error": str(exc)})
+            redis_client.xadd(q.DEAD_STREAM, {"data": fields.get("data", ""), "error": str(exc)}, maxlen=1000)
             print(f"Dead-lettered an unreadable log: {exc}")
         done_ids.append(entry_id)
 
@@ -279,7 +279,7 @@ def dead_letter_stuck_batch(reason):
     response = redis_client.xreadgroup(q.GROUP, CONSUMER, {q.STREAM: "0"}, count=BATCH_SIZE)
     entries = response[0][1] if response else []
     for _, fields in entries:
-        redis_client.xadd(q.DEAD_STREAM, {"data": fields.get("data", ""), "error": reason})
+        redis_client.xadd(q.DEAD_STREAM, {"data": fields.get("data", ""), "error": reason}, maxlen=1000)
     acknowledge([entry_id for entry_id, _ in entries])
     print(f"Moved {len(entries)} stuck logs to {q.DEAD_STREAM}: {reason}")
 
