@@ -4,6 +4,7 @@ import api from '../api';
 import { ActionButtons, SeverityBadge, StatusPill } from '../components/Shared';
 import { describeGeo, formatTime, sourceLabel } from '../components/helpers';
 import '../incidents.css';
+import AiBriefing from '../components/AiBriefing';
 
 export default function IncidentDetail({ onChange }) {
   const { id } = useParams();
@@ -78,15 +79,7 @@ export default function IncidentDetail({ onChange }) {
       )}
 
       <div className="detail-grid">
-        <div className="card">
-          <h2 className="card-title">What happened</h2>
-          <p className="detail-story">{incident.summary}</p>
-
-          <h2 className="card-title" style={{ marginTop: 28 }}>What to do next</h2>
-          <ol className="next-steps">
-            {incident.next_steps.map((step, n) => <li key={n}>{step}</li>)}
-          </ol>
-        </div>
+        <AiBriefing incidentId={incident.id} />
 
         <div className="card">
           <h2 className="card-title">Handle it</h2>

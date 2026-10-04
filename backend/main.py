@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, Query, HTTPException, Request , Response
+﻿from fastapi import FastAPI, Depends, Query, HTTPException, Request , Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
@@ -12,6 +12,7 @@ import log_queue
 from fastapi.middleware.cors import CORSMiddleware
 from models import Log, Anomaly, Incident, User
 from auth import authenticate_user, create_access_token, get_current_user,verify_agent_key
+from ai_assistant import summarize_incident, is_enabled, AIError
 
 import os
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -331,3 +332,31 @@ def update_incident(incident_id: int, body: AlertUpdate, db: Session = Depends(g
         )
     db.commit()
     return incident_to_dict(incident)
+
+@app.get("/ai/status")
+def ai_status(current_user: User = Depends(get_current_user)):
+    return {"enabled": is_enabled()}
+
+
+@app.post("/incidents/{incident_id}/ai-summary")
+@limiter.limit("10/minute")
+def incident_ai_summary(
+    request: Request,
+    incident_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    incident = db.query(Incident).filter(Incident.id == incident_id).first()
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    alerts = (
+        db.query(Anomaly)
+        .filter(Anomaly.incident_id == incident_id)
+        .order_by(Anomaly.timestamp)
+        .all()
+    )
+    try:
+        result = summarize_incident(incident, alerts)
+    except AIError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**result, "ai_generated": True}
