@@ -22,3 +22,5 @@ backend/pyvenv.cfg
 *.joblib
 
 backend/evaluation_report.md
+
+backend/geoip/

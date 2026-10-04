@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import api from '../api';
 import { ActionButtons, SeverityBadge, StatusPill } from '../components/Shared';
-import { formatTime, sourceLabel } from '../components/helpers';
+import { describeGeo, formatTime, sourceLabel } from '../components/helpers';
 import '../incidents.css';
 
 export default function IncidentDetail({ onChange }) {
@@ -69,6 +69,13 @@ export default function IncidentDetail({ onChange }) {
           {incident.alert_count} alert{incident.alert_count === 1 ? '' : 's'} · first seen {formatTime(incident.first_seen)} · last seen {formatTime(incident.last_seen)}
         </span>
       </div>
+
+      {incident.source_ip && (
+        <p className="muted" style={{ marginTop: -12, marginBottom: 24 }}>
+          Source <span className="mono">{incident.source_ip}</span>
+          {describeGeo(incident.enrichment) && <> · {describeGeo(incident.enrichment)}</>}
+        </p>
+      )}
 
       <div className="detail-grid">
         <div className="card">

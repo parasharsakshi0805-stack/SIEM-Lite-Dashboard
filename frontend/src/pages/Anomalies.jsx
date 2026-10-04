@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
 import { ActionButtons, SeverityBadge, StatusPill } from '../components/Shared';
-import { formatTime, severityRank, sourceLabel } from '../components/helpers';
+import { describeGeo, formatTime, severityRank, sourceLabel } from '../components/helpers';
 import '../incidents.css';
 
 export default function Anomalies({ anomalies, onChange }) {
@@ -83,7 +83,12 @@ export default function Anomalies({ anomalies, onChange }) {
                   {ranked.map((a) => (
                     <tr key={a.id}>
                       <td className="muted">{formatTime(a.timestamp)}</td>
-                      <td className="mono">{a.source_ip}</td>
+                      <td className="mono">
+                        {a.source_ip}
+                        {describeGeo(a.details?.geo) && (
+                          <div className="muted" style={{ fontSize: 12, fontFamily: 'inherit' }}>{describeGeo(a.details.geo)}</div>
+                        )}
+                      </td>
                       <td><SeverityBadge severity={a.severity} /></td>
                       <td className="muted">{sourceLabel(a.source)}</td>
                       <td>

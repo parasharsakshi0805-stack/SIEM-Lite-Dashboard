@@ -8,6 +8,7 @@ Life of a log, step by step (Phase 2 adds step 5):
   4. Runs three detectors: sliding window, rules (compromise/spray), ML.
   5. Groups the alerts into incidents (one attack = one incident).
   6. Saves alerts + incidents and COMMITS (all together, or none).
+  6b. (Phase 5) Sends a webhook message for serious new incidents.
   7. Only now tells Redis "ACK, done" -- and deletes the entries.
 If the worker dies before step 7, the batch is still pending and is retried.
 
@@ -22,12 +23,14 @@ from datetime import datetime, timedelta, timezone
 import joblib
 import pandas as pd
 
+import enrichment
 import incidents
 import log_queue as q
 from database import SessionLocal
 from detector import SlidingWindowDetector
 from ml_features import FEATURE_COLUMNS, build_features
 from models import Anomaly, Log
+from notifier import Notifier
 from redis_client import redis_client
 from rules import Event, RuleEngine
 
@@ -43,6 +46,7 @@ LOG_FIELDS = ("source_ip", "event_type", "severity", "raw_message",
 
 detector = SlidingWindowDetector(window_seconds=60, threshold=10)
 rule_engine = RuleEngine()
+notifier = Notifier.from_env()       # does nothing unless NOTIFY_WEBHOOK_URL is set
 
 
 def load_model():
@@ -195,6 +199,11 @@ def process_rows(db, rows):
     # 4) group alerts into incidents (see incidents.py), then save everything
     touched = set()
     if alerts:
+        for alert in alerts:                          # Phase 5: tag each alert with where its IP is from
+            if alert["source"] != "rule:distributed":     # (that one is about many IPs)
+                geo = enrichment.lookup(alert["source_ip"])
+                if geo:
+                    alert["details"] = {**(alert["details"] or {}), "geo": geo}
         alerts.sort(key=lambda a: a["timestamp"])     # oldest first, so stories build in order
         for alert in alerts:
             incident = incidents.assign(db, alert)
@@ -207,6 +216,7 @@ def process_rows(db, rows):
             incidents.refresh(db, incident_id)        # rewrite title / story from the saved alerts
     db.commit()                                   # logs + alerts + incidents saved together
     print(f"Saved {len(rows)} logs, {len(alerts)} alerts, {len(touched)} incidents touched")
+    return touched
 
 
 # ------------------------------------------------------------ queue loop
@@ -231,10 +241,16 @@ def handle_entries(entries):
     if rows:
         db = SessionLocal()
         try:
-            process_rows(db, rows)
+            touched = process_rows(db, rows)
         except Exception:
             db.rollback()
             raise                                  # NOT acknowledged -> will be retried
+        try:
+            # Phase 5: AFTER everything is safely committed. Best effort: a slow or broken
+            # webhook can never lose logs or fail the batch.
+            notifier.notify_incidents(db, touched)
+        except Exception as exc:
+            print(f"Notification step failed (logs are safe): {exc}")
         finally:
             db.close()
     acknowledge(done_ids)

@@ -103,6 +103,13 @@ def test_the_analyst_is_not_buried_in_false_incidents(totals):
     assert (totals.incidents - totals.incidents_real) / totals.runs <= 5
 
 
+def test_chat_messages_are_few_and_mostly_about_real_attacks(totals):
+    """Alert fatigue gate: at default settings, a handful of messages a day and most of them real."""
+    per_day = totals.notifications / totals.runs
+    assert 0 < per_day <= 15
+    assert totals.notifications_real / totals.notifications >= 0.6
+
+
 def test_report_renders_every_section(totals):
     report = evaluate.render(totals, seed=1)
     for heading in ["## Headline", "## Each detector on its own", "## Which detector catches which attack",

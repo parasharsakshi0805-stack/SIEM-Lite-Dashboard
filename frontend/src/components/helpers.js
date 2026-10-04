@@ -17,3 +17,15 @@ const SOURCE_LABELS = {
 export const sourceLabel = (src) => SOURCE_LABELS[src] || src;
 
 export const formatTime = (ts) => (ts ? new Date(ts).toLocaleString() : '—');
+
+// "Germany · AS24940 Hetzner Online GmbH" from the enrichment the backend attaches to an IP.
+// Returns '' when there is nothing to show (enrichment is optional and may be switched off).
+export const describeGeo = (geo) => {
+  if (!geo) return '';
+  if (geo.scope === 'private') return 'private network';
+  const parts = [];
+  if (geo.country) parts.push(geo.country);
+  if (geo.asn) parts.push(`AS${geo.asn}${geo.org ? ` ${geo.org}` : ''}`);
+  return parts.join(' · ');
+};
+

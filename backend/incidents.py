@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import desc
 
+import enrichment
 from models import Anomaly, Incident
 
 GROUP_GAP = timedelta(minutes=30)
@@ -167,5 +168,7 @@ def refresh(db, incident_id):
     incident.last_seen = max(aware(a.timestamp) for a in alerts)
     incident.severity = max((a.severity for a in alerts), key=rank)
     incident.title, incident.summary, incident.next_steps = build_story(incident, alerts)
+    if incident.source_ip:                                   # NEW (Phase 5): where is it from?
+        incident.enrichment = enrichment.lookup(incident.source_ip)
     incident.updated_at = datetime.now(timezone.utc)
     return incident

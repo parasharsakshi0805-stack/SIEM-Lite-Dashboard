@@ -49,6 +49,10 @@ class Incident(Base):
     last_seen = Column(DateTime(timezone=True), index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=True)
+    # NEW (Phase 5)
+    enrichment = Column(JSON, nullable=True)                  # where the IP is from, e.g. {"country": "Germany", "asn": 24940, ...}
+    notified_severity = Column(String, nullable=True)         # the severity we last messaged someone about
+    notified_at = Column(DateTime(timezone=True), nullable=True)
 
 class Anomaly(Base):
     __tablename__ = "anomalies"

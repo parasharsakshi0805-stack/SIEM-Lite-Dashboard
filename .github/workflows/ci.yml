@@ -22,7 +22,8 @@ jobs:
         run: |
           pip install -r requirements.txt
           # httpx is needed by FastAPI's TestClient (the API tests)
-          pip install pytest fakeredis httpx
+          # mmdb-writer lets one test build a real GeoLite2-style file (it is skipped if missing)
+          pip install pytest fakeredis httpx mmdb-writer
 
       - name: Backend tests
         working-directory: ./backend
@@ -41,6 +42,24 @@ jobs:
       - name: Agent tests
         working-directory: ./agent
         run: python -m pytest -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: npm ci
+
+      - name: Build (fails if any page has a syntax or import error)
+        working-directory: ./frontend
+        run: npm run build
 
   frontend:
     runs-on: ubuntu-latest

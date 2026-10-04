@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
 import { ActionButtons, SeverityBadge, StatusPill } from '../components/Shared';
-import { formatTime, severityRank } from '../components/helpers';
+import { describeGeo, formatTime, severityRank } from '../components/helpers';
 import '../incidents.css';
 
 const TABS = [
@@ -66,6 +66,9 @@ export default function Incidents({ incidents, onChange }) {
               <p className="incident-summary">{i.summary}</p>
               <div className="incident-meta">
                 <span>{i.alert_count} alert{i.alert_count === 1 ? '' : 's'}</span>
+                {i.source_ip && (
+                  <span><span className="mono">{i.source_ip}</span>{describeGeo(i.enrichment) && ` · ${describeGeo(i.enrichment)}`}</span>
+                )}
                 <span>First seen {formatTime(i.first_seen)}</span>
                 <span>Last seen {formatTime(i.last_seen)}</span>
                 {i.assignee && <span>Assigned to {i.assignee}</span>}

@@ -46,6 +46,7 @@ from detector import SlidingWindowDetector             # noqa: E402
 from incidents import aware, rank                      # noqa: E402
 from ml_features import DEFAULT_CONTAMINATION, add_ip_rate, build_features   # noqa: E402
 from models import Anomaly, Incident                   # noqa: E402
+from notifier import Notifier                          # noqa: E402
 from rules import CompromiseDetector, RuleEngine, SprayDetector              # noqa: E402
 
 DETECTORS = ["sliding_window", "rule:compromise", "rule:slow_burn", "rule:spray",
@@ -92,11 +93,18 @@ def replay(scenario, model, engine, Session, rules="current"):
              "host": e["host"], "outcome": e["outcome"], "timestamp": e["ts"]}
             for e in scenario.events]
 
+    # The notifier runs with its DEFAULT settings (not your .env) and a send function that
+    # only records. The benchmark can therefore never message a real Slack or Discord.
+    notifier = Notifier(url="benchmark://recording", send_fn=lambda url, payload, timeout: (True, ""))
+
     with contextlib.redirect_stdout(io.StringIO()):    # silence "Saved 50 logs..." lines
         for i in range(0, len(rows), BATCH):
+            batch = rows[i:i + BATCH]
             db = Session()
             try:
-                worker.process_rows(db, rows[i:i + BATCH])
+                touched = worker.process_rows(db, batch)
+                # the notifier's clock is the traffic's clock, not the wall clock
+                notifier.notify_incidents(db, touched, now=max(r["timestamp"] for r in batch))
             finally:
                 db.close()
 
@@ -107,7 +115,7 @@ def replay(scenario, model, engine, Session, rules="current"):
                   for a in db.query(Anomaly).order_by(Anomaly.id)]
     finally:
         db.close()
-    return alerts
+    return alerts, list(notifier.sent)
 
 
 # ---------------------------------------------------------------- the answer key
@@ -155,9 +163,12 @@ class Totals:
         self.incidents_real = 0
         self.incident_fp = Counter()      # cause -> false incidents
         self.alerts_in_incidents = 0
+        self.notifications = 0            # chat messages the default settings would send
+        self.notifications_real = 0       # ...of which about a real attack
+        self.notified_events = Counter()  # "opened" / "escalated"
 
 
-def analyze(scenario, alerts, totals):
+def analyze(scenario, alerts, totals, notified=()):
     totals.runs += 1
     totals.events += len(scenario.events)
     for trap in scenario.traps:
@@ -213,6 +224,12 @@ def analyze(scenario, alerts, totals):
         if a["incident_id"]:
             incidents[a["incident_id"]].append(a)
             totals.alerts_in_incidents += 1
+    real_ids = {iid for iid, members in incidents.items() if any(a["attack"] for a in members)}
+    for incident_id, event, _severity in notified:
+        totals.notifications += 1
+        totals.notified_events[event] += 1
+        if incident_id in real_ids:
+            totals.notifications_real += 1
     for members in incidents.values():
         totals.incidents += 1
         if any(a["attack"] for a in members):
@@ -270,6 +287,10 @@ def render(t, seed):
          ["Grouped into incidents", f"{t.incidents} incidents (covering {t.alerts_in_incidents} alerts)"],
          ["Incidents that were a real attack", f"{t.incidents_real}/{t.incidents} ({pct(t.incidents_real, t.incidents)})"],
          ["False incidents per day", f"{(t.incidents - t.incidents_real) / t.runs:.1f}"],
+         ["Chat messages (default: high or worse)",
+          f"{t.notifications} total, {t.notifications / t.runs:.1f} per day; "
+          f"{pct(t.notifications_real, t.notifications)} about a real attack "
+          f"({t.notified_events['opened']} opened, {t.notified_events['escalated']} escalated)"],
          ["Real attacks that appeared in an incident", f"{seen}/{n_attacks} ({pct(seen, n_attacks)})"]]), ""]
 
     # ---- per detector
@@ -371,7 +392,8 @@ def run(runs=5, seed=1, rules="current", contamination=DEFAULT_CONTAMINATION):
         for i in range(runs):
             model = train_ml(seed + i + 10_000, contamination)      # a different, clean day
             scenario = scenarios.build_scenario(seed + i)
-            analyze(scenario, replay(scenario, model, engine, Session, rules), totals)
+            alerts, notified = replay(scenario, model, engine, Session, rules)
+            analyze(scenario, alerts, totals, notified)
     finally:
         worker.detector, worker.rule_engine, worker.ml_model = saved
         engine.dispose()

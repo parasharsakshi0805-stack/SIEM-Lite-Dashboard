@@ -226,6 +226,7 @@ def incident_to_dict(i):
         "alert_count": i.alert_count,
         "first_seen": i.first_seen,
         "last_seen": i.last_seen,
+        "enrichment": i.enrichment,     # NEW (Phase 5): {"country": ..., "asn": ..., "org": ...} or null
     }
 
 
