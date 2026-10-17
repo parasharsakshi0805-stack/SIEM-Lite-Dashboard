@@ -3,11 +3,11 @@ from datetime import datetime
 from typing import Optional, Literal
 
 class LogCreate(BaseModel):
-    source_ip: str
-    event_type: str
-    severity: str
-    raw_message: str
-    tenant_id: Optional[str] = "default"
+    source_ip: str = Field(max_length=128)
+    event_type: str = Field(max_length=128)
+    severity: str = Field(max_length=64)
+    raw_message: str = Field(max_length=4000)
+    tenant_id: Optional[str] = Field(default="default", max_length=128)
     timestamp: Optional[datetime] = None            # when the event really happened
     username: Optional[str] = Field(default=None, max_length=128)
     host: Optional[str] = Field(default=None, max_length=128)

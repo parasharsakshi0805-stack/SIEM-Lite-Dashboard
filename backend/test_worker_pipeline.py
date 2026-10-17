@@ -97,6 +97,22 @@ def test_unreadable_log_goes_to_dead_stream(fresh_world):
     assert fresh_world.xlen(q.STREAM) == 0
 
 
+def test_dead_stream_uses_maxlen(fresh_world, monkeypatch):
+    calls = []
+    original_xadd = fresh_world.xadd
+    def mock_xadd(name, fields, **kwargs):
+        calls.append(kwargs)
+        return original_xadd(name, fields, **kwargs)
+    monkeypatch.setattr(fresh_world, "xadd", mock_xadd)
+    
+    fresh_world.xadd(q.STREAM, {"data": "this is not json"})
+    worker.consume(pending=False, block_ms=10)
+    
+    assert fresh_world.xlen(q.DEAD_STREAM) == 1
+    # Check the call to DEAD_STREAM has maxlen=1000
+    assert any(c.get("maxlen") == 1000 for c in calls)
+
+
 def test_future_timestamp_is_clamped():
     far_future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
     assert worker.parse_timestamp(far_future) <= datetime.now(timezone.utc) + timedelta(seconds=5)
