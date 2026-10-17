@@ -134,3 +134,33 @@ def test_legacy_list_is_migrated(fresh_world):
     fresh_world.rpush(q.LEGACY_LIST, '{"source_ip":"1.1.1.1","event_type":"x","severity":"low","raw_message":"old"}')
     assert q.migrate_legacy_list(fresh_world) == 1
     assert fresh_world.xlen(q.STREAM) == 1
+
+
+def test_future_timestamp_detector_blinding_prevented():
+    # An attacker attempting to blind detectors with a future timestamp (BUG-1)
+    future_5m = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    parsed = worker.parse_timestamp(future_5m)
+    now = datetime.now(timezone.utc)
+    # Timestamp must be clamped to current server arrival time, not allowed into the future
+    assert abs((parsed - now).total_seconds()) <= 2
+
+
+def test_cleanup_old_logs_retention(fresh_world):
+    db = SessionLocal()
+    now = datetime.now(timezone.utc)
+    old_log = Log(source_ip="1.2.3.4", event_type="login", severity="low", raw_message="old", timestamp=now - timedelta(days=100))
+    recent_log = Log(source_ip="1.2.3.4", event_type="login", severity="low", raw_message="new", timestamp=now - timedelta(days=5))
+    db.add(old_log)
+    db.add(recent_log)
+    db.commit()
+    db.close()
+
+    deleted = worker.cleanup_old_logs(days=30)
+    assert deleted == 1
+
+    db = SessionLocal()
+    remaining = db.query(Log).all()
+    assert len(remaining) == 1
+    assert remaining[0].raw_message == "new"
+    db.close()
+

@@ -1,5 +1,5 @@
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 WINDOW_SECONDS = 60
 THRESHOLD = 10  # more than 10 events per IP within the window = anomaly
@@ -17,7 +17,7 @@ class SlidingWindowDetector:
             dq.popleft()
 
     def check_event(self, source_ip, event_time=None):
-        now = event_time or datetime.utcnow()
+        now = event_time or datetime.now(timezone.utc)
 
         if source_ip not in self.ip_windows:
             self.ip_windows[source_ip] = deque()

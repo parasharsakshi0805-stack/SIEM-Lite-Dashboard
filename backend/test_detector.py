@@ -1,9 +1,9 @@
-﻿from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from detector import SlidingWindowDetector
 
 def test_normal_traffic():
     d = SlidingWindowDetector(window_seconds=60, threshold=10)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     for i in range(5):
         result = d.check_event('1.2.3.4', now + timedelta(seconds=i))
     assert result['is_anomaly'] == False
@@ -11,7 +11,7 @@ def test_normal_traffic():
 
 def test_spike_traffic():
     d = SlidingWindowDetector(window_seconds=60, threshold=10)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     anomaly_count = 0
     for i in range(15):
         result = d.check_event('5.6.7.8', now + timedelta(seconds=i))
@@ -22,7 +22,7 @@ def test_spike_traffic():
 
 def test_window_eviction():
     d = SlidingWindowDetector(window_seconds=10, threshold=5)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     for i in range(6):
         d.check_event('9.9.9.9', now + timedelta(seconds=i))
     later = now + timedelta(seconds=25)

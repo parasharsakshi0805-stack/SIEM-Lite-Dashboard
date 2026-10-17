@@ -181,7 +181,7 @@ def get_logs_stats(db: Session = Depends(get_db), current_user: User = Depends(g
 
 @app.get("/logs/stats/timeline")
 def get_logs_timeline(hours: int = Query(default=24, ge=1, le=168), db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    since = datetime.utcnow() - timedelta(hours=hours)
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
     results = (
         db.query(
             func.date_trunc('hour', Log.timestamp).label('hour'),

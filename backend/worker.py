@@ -39,7 +39,7 @@ BLOCK_MS = 1000                       # how long to wait for new logs before loo
 MAX_RETRIES = 5                       # a batch that fails this many times goes to the dead stream
 CONSUMER = os.getenv("WORKER_NAME", "worker-1")   # must stay the same across restarts
 MODEL_PATH = "isolation_forest_model.joblib"
-MAX_FUTURE_SKEW = timedelta(minutes=5)
+MAX_FUTURE_SKEW = timedelta(seconds=5)
 
 LOG_FIELDS = ("source_ip", "event_type", "severity", "raw_message",
               "tenant_id", "username", "host", "outcome")
@@ -242,6 +242,9 @@ def handle_entries(entries):
         db = SessionLocal()
         try:
             touched = process_rows(db, rows)
+            # Idempotency / crash safety: acknowledge Redis stream immediately once DB commit succeeds
+            acknowledge(done_ids)
+            done_ids = []
         except Exception:
             db.rollback()
             raise                                  # NOT acknowledged -> will be retried
@@ -253,7 +256,8 @@ def handle_entries(entries):
             print(f"Notification step failed (logs are safe): {exc}")
         finally:
             db.close()
-    acknowledge(done_ids)
+    if done_ids:
+        acknowledge(done_ids)
 
 
 def consume(pending, block_ms=BLOCK_MS):
@@ -284,7 +288,32 @@ def dead_letter_stuck_batch(reason):
     print(f"Moved {len(entries)} stuck logs to {q.DEAD_STREAM}: {reason}")
 
 
+LOG_RETENTION_DAYS = int(os.getenv("LOG_RETENTION_DAYS", "90"))
+_last_retention_cleanup = 0.0
+
+
+def cleanup_old_logs(days: int = LOG_RETENTION_DAYS) -> int:
+    """Safe retention cleanup for raw logs. Anomalies and incidents are preserved."""
+    if days <= 0:
+        return 0
+    db = SessionLocal()
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        deleted = db.query(Log).filter(Log.timestamp < cutoff).delete(synchronize_session=False)
+        db.commit()
+        if deleted:
+            print(f"Log retention cleanup: removed {deleted} logs older than {days} days")
+        return deleted
+    except Exception as exc:
+        db.rollback()
+        print(f"Log retention cleanup error: {exc}")
+        return 0
+    finally:
+        db.close()
+
+
 def run():
+    global _last_retention_cleanup
     q.ensure_group(redis_client)
     moved = q.migrate_legacy_list(redis_client)
     if moved:
@@ -295,6 +324,11 @@ def run():
     failures = 0
     while True:
         try:
+            # Daily log retention policy run (REL-1)
+            if LOG_RETENTION_DAYS > 0 and (time.time() - _last_retention_cleanup > 86400):
+                cleanup_old_logs(LOG_RETENTION_DAYS)
+                _last_retention_cleanup = time.time()
+
             handled = consume(pending)
             failures = 0
             if pending and handled == 0:
