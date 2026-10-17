@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
+import { Shield, User, KeyRound, Radio, ArrowRight } from 'lucide-react';
 import './Login.css';
 
 const Login = ({ onLogin }) => {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('admin1234');
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
@@ -15,31 +16,32 @@ const Login = ({ onLogin }) => {
     setError(null);
     setSubmitting(true);
 
-    // FastAPI's OAuth2PasswordRequestForm expects form-urlencoded data,
-    // not JSON — same format we tested with curl.
     const body = new URLSearchParams();
     body.append('username', username);
     body.append('password', password);
 
     try {
-      const res = await api.post('/auth/login', body, {
+      await api.post('/auth/login', body, {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       });
-      
       onLogin();
-
-            navigate('/');
+      navigate('/');
     } catch (err) {
       if (err.response && err.response.status === 401) {
-        setError('Incorrect username or password.');
+        setError('Authentication rejected: Invalid username or password.');
       } else if (err.response && err.response.status === 429) {
-        setError('Too many login attempts. Please wait a minute and try again.');
+        setError('Rate limit triggered: Too many attempts. Wait 60s.');
       } else {
-        setError('Unable to reach the server. Is the backend running?');
+        setError('Gateway connection failed: Is backend service running on port 8000?');
       }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleQuickFill = () => {
+    setUsername('admin');
+    setPassword('admin1234');
   };
 
   return (
@@ -47,17 +49,14 @@ const Login = ({ onLogin }) => {
       <div className="login-card">
         <div className="login-header">
           <div className="shield-icon-container">
-            <svg className="shield-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-              <path d="M12 8v4"></path>
-              <path d="M12 16h.01"></path>
-            </svg>
+            <Shield className="shield-icon" size={36} />
+            <div className="login-radar-sweep"></div>
           </div>
           
-          <h2 className="auth-title">System Access</h2>
+          <h2 className="auth-title">SIEM-LITE // SOC ACCESS</h2>
           <div className="status-badge">
-            <span className="status-dot"></span>
-            Secure Connection
+            <Radio size={12} className="status-dot-pulse" />
+            <span>SECURE GATEWAY ENCRYPTION</span>
           </div>
         </div>
 
@@ -69,8 +68,9 @@ const Login = ({ onLogin }) => {
         
         <form className="login-form" onSubmit={handleSubmit}>
           <div className="form-group">
-            <label htmlFor="username">Username</label>
+            <label htmlFor="username">Analyst Handle / Identity</label>
             <div className="input-wrapper">
+              <User size={16} className="input-icon" />
               <input 
                 type="text" 
                 id="username" 
@@ -85,8 +85,9 @@ const Login = ({ onLogin }) => {
           </div>
           
           <div className="form-group">
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password">Security Clearance Token</label>
             <div className="input-wrapper">
+              <KeyRound size={16} className="input-icon" />
               <input 
                 type="password" 
                 id="password" 
@@ -97,9 +98,21 @@ const Login = ({ onLogin }) => {
               />
             </div>
           </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <button 
+              type="button" 
+              className="quick-fill-btn" 
+              onClick={handleQuickFill}
+              title="Click to populate demo administrator credentials"
+            >
+              Demo Credentials (admin / admin1234)
+            </button>
+          </div>
           
           <button type="submit" className="login-button" disabled={submitting}>
-            <span>{submitting ? 'Signing In...' : 'Sign In'}</span>
+            <span>{submitting ? 'Authenticating with SOC Gateway...' : 'Initialize Console Session'}</span>
+            <ArrowRight size={16} />
           </button>
         </form>
       </div>

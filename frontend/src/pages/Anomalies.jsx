@@ -1,30 +1,60 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
-import { ActionButtons, SeverityBadge, StatusPill } from '../components/Shared';
-import { describeGeo, formatTime, severityRank, sourceLabel } from '../components/helpers';
+import { ActionButtons, SeverityBadge, StatusPill, MitreTag, CopyButton } from '../components/Shared';
+import { describeGeo, formatTime, formatTimeAgo, severityRank, sourceLabel, exportToCSV } from '../components/helpers';
+import { 
+  Search, 
+  Download, 
+  ShieldAlert, 
+  Flame, 
+  Globe, 
+  ArrowRight
+} from 'lucide-react';
 import '../incidents.css';
 
-export default function Anomalies({ anomalies, onChange }) {
+const DETECTORS = [
+  { value: '', label: 'All Detectors' },
+  { value: 'rule:compromise', label: 'Compromise Rule' },
+  { value: 'rule:spray', label: 'Password Spray' },
+  { value: 'rule:distributed', label: 'Distributed Attack' },
+  { value: 'rule:slow_burn', label: 'Low & Slow' },
+  { value: 'rule:critical_event', label: 'Critical Event' },
+  { value: 'sliding_window', label: 'Burst Detector' },
+  { value: 'ml', label: 'Isolation Forest ML' },
+];
+
+export default function Anomalies({ anomalies = [], onChange }) {
   const [statusFilter, setStatusFilter] = useState('open');
+  const [severityFilter, setSeverityFilter] = useState('');
+  const [detectorFilter, setDetectorFilter] = useState('');
+  const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState(null);
 
-  const shown = anomalies.filter((a) => statusFilter === 'all' || a.status === statusFilter);
-  // Worst first, then by score, then newest.
-  const ranked = [...shown].sort((a, b) =>
+  // Dynamic Filtering
+  const filtered = anomalies.filter((a) => {
+    if (statusFilter !== 'all' && a.status !== statusFilter) return false;
+    if (severityFilter && a.severity !== severityFilter) return false;
+    if (detectorFilter && a.source !== detectorFilter) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      const ip = (a.source_ip || '').toLowerCase();
+      const reason = (a.reason || '').toLowerCase();
+      return ip.includes(q) || reason.includes(q);
+    }
+    return true;
+  });
+
+  // Ranking: worst first, then score, then newest
+  const ranked = [...filtered].sort((a, b) =>
     severityRank(b.severity) - severityRank(a.severity) ||
-    b.score - a.score ||
-    new Date(b.timestamp) - new Date(a.timestamp));
+    (b.score || 0) - (a.score || 0) ||
+    new Date(b.timestamp) - new Date(a.timestamp)
+  );
 
-  const open = anomalies.filter((a) => a.status === 'open');
-  const uniqueIps = new Set(open.map((a) => a.source_ip)).size;
-  const latest = open.length > 0 ? formatTime(open[0].timestamp) : '—';
-
-  const stats = [
-    { label: 'Open alerts', value: open.length, color: '#FF3366' },
-    { label: 'Unique source IPs (open)', value: uniqueIps, color: '#00E5FF' },
-    { label: 'Most recent open alert', value: latest, color: '#F8FAFC', small: true },
-  ];
+  const openAlerts = anomalies.filter((a) => a.status === 'open');
+  const criticalOpen = openAlerts.filter(a => a.severity === 'critical');
+  const uniqueIps = new Set(openAlerts.map((a) => a.source_ip)).size;
 
   const act = async (id, status) => {
     setBusyId(id);
@@ -36,76 +66,202 @@ export default function Anomalies({ anomalies, onChange }) {
     }
   };
 
+  const handleExport = () => {
+    exportToCSV('soc_correlated_alerts', ranked, {
+      id: 'Alert ID',
+      timestamp: 'Timestamp',
+      source_ip: 'Attacker IP',
+      severity: 'Severity',
+      source: 'Detector',
+      reason: 'Flagged Reason',
+      incident_id: 'Incident ID',
+      status: 'Status',
+    });
+  };
+
   return (
     <div className="page-content animation-fade-in">
-      <div className="dashboard-header">
-        <h1 className="dashboard-title">Alerts</h1>
-      </div>
-      <p className="muted" style={{ marginTop: -8, marginBottom: 20 }}>
-        Every alert from every detector. To read them as one story, open <Link to="/incidents" className="mono">Incidents</Link>.
-      </p>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-        {stats.map((s) => (
-          <div key={s.label} className="card" style={{ borderColor: `${s.color}44` }}>
-            <div style={{ fontSize: '1rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>{s.label}</div>
-            <div style={{ fontSize: s.small ? '1.3rem' : '3rem', fontWeight: 700, color: s.color, lineHeight: 1.1 }}>
-              {s.value}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="tables-grid">
-        <div className="card">
-          <div className="filters-bar">
-            <label htmlFor="status-filter" style={{ display: 'none' }}>Filter by status</label>
-            <select id="status-filter" className="form-control" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-              <option value="open">Open</option>
-              <option value="acknowledged">Acknowledged</option>
-              <option value="resolved">Resolved</option>
-              <option value="all">All</option>
-            </select>
-          </div>
-
-          {ranked.length === 0 ? (
-            <p className="empty-note">No alerts match this filter.</p>
-          ) : (
-            <div className="data-table-container">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Time</th><th>Source IP</th><th>Severity</th><th>Detector</th>
-                    <th>Why it was flagged</th><th>Status</th><th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ranked.map((a) => (
-                    <tr key={a.id}>
-                      <td className="muted">{formatTime(a.timestamp)}</td>
-                      <td className="mono">
-                        {a.source_ip}
-                        {describeGeo(a.details?.geo) && (
-                          <div className="muted" style={{ fontSize: 12, fontFamily: 'inherit' }}>{describeGeo(a.details.geo)}</div>
-                        )}
-                      </td>
-                      <td><SeverityBadge severity={a.severity} /></td>
-                      <td className="muted">{sourceLabel(a.source)}</td>
-                      <td>
-                        {a.reason}
-                        {a.incident_id && (
-                          <> <Link to={`/incidents/${a.incident_id}`} className="mono">(incident #{a.incident_id})</Link></>
-                        )}
-                      </td>
-                      <td><StatusPill status={a.status} /></td>
-                      <td><ActionButtons status={a.status} busy={busyId === a.id} onAction={(s) => act(a.id, s)} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+      <div className="dashboard-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div>
+          <h1 className="dashboard-title" style={{ fontSize: 28 }}>Correlated Threat Alerts</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>
+            Atomic alerts generated by heuristic engines, sliding window rate monitors, and machine learning models.
+          </p>
         </div>
+        <div className="btn-row">
+          <button type="button" className="btn" onClick={handleExport}>
+            <Download size={14} />
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Top Threat Stat Widgets */}
+      <div className="stat-cards-grid" style={{ marginBottom: 24 }}>
+        <div className="stat-card stat-card-critical">
+          <div className="stat-header">
+            <span className="stat-label">Critical Open Alerts</span>
+            <div className="stat-icon-wrapper">
+              <Flame size={18} />
+            </div>
+          </div>
+          <div className="stat-body">
+            <span className="stat-value">{criticalOpen.length}</span>
+            <span className="stat-trend" style={{ color: 'var(--severity-critical)' }}>URGENT</span>
+          </div>
+        </div>
+
+        <div className="stat-card stat-card-warning">
+          <div className="stat-header">
+            <span className="stat-label">Total Open Alerts</span>
+            <div className="stat-icon-wrapper">
+              <ShieldAlert size={18} />
+            </div>
+          </div>
+          <div className="stat-body">
+            <span className="stat-value">{openAlerts.length}</span>
+            <span className="stat-trend">UNRESOLVED</span>
+          </div>
+        </div>
+
+        <div className="stat-card stat-card-purple">
+          <div className="stat-header">
+            <span className="stat-label">Active Adversary IPs</span>
+            <div className="stat-icon-wrapper">
+              <Globe size={18} />
+            </div>
+          </div>
+          <div className="stat-body">
+            <span className="stat-value">{uniqueIps}</span>
+            <span className="stat-trend">UNIQUE</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter and Table Container */}
+      <div className="card">
+        <div className="filters-bar">
+          <select 
+            className="form-control" 
+            value={statusFilter} 
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="open">Status: Open</option>
+            <option value="acknowledged">Status: Acknowledged</option>
+            <option value="resolved">Status: Resolved</option>
+            <option value="all">Status: All</option>
+          </select>
+
+          <select 
+            className="form-control" 
+            value={severityFilter} 
+            onChange={(e) => setSeverityFilter(e.target.value)}
+          >
+            <option value="">All Severities</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+
+          <select 
+            className="form-control" 
+            value={detectorFilter} 
+            onChange={(e) => setDetectorFilter(e.target.value)}
+          >
+            {DETECTORS.map(d => (
+              <option key={d.value} value={d.value}>{d.label}</option>
+            ))}
+          </select>
+
+          <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
+            <Search size={14} style={{ position: 'absolute', left: 12, top: 12, color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              className="form-control"
+              style={{ paddingLeft: 34, width: '100%' }}
+              placeholder="Search alert by IP or reason..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {ranked.length === 0 ? (
+          <p className="empty-note">No alerts match the active filter criteria.</p>
+        ) : (
+          <div className="data-table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Source IP</th>
+                  <th>Severity</th>
+                  <th>Detector Engine</th>
+                  <th>Detection Reason</th>
+                  <th>Status</th>
+                  <th>Incident</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ranked.map((a) => (
+                  <tr key={a.id}>
+                    <td className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      <div>{formatTimeAgo(a.timestamp)}</div>
+                      <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{formatTime(a.timestamp)}</div>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="mono" style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>{a.source_ip}</span>
+                        <CopyButton text={a.source_ip} label="" />
+                      </div>
+                      {describeGeo(a.details?.geo) && (
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                          {describeGeo(a.details.geo)}
+                        </div>
+                      )}
+                    </td>
+                    <td><SeverityBadge severity={a.severity} /></td>
+                    <td>
+                      <span className="mono" style={{ fontSize: 12, color: 'var(--accent-purple)' }}>
+                        {sourceLabel(a.source)}
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ fontSize: 14 }}>{a.reason}</div>
+                      <div style={{ marginTop: 4 }}>
+                        <MitreTag text={a.reason} eventType={a.source} />
+                      </div>
+                    </td>
+                    <td><StatusPill status={a.status} /></td>
+                    <td>
+                      {a.incident_id ? (
+                        <Link 
+                          to={`/incidents/${a.incident_id}`} 
+                          className="btn" 
+                          style={{ padding: '3px 8px', fontSize: 11, color: 'var(--accent-purple)' }}
+                        >
+                          <span>INC #{a.incident_id}</span>
+                          <ArrowRight size={10} />
+                        </Link>
+                      ) : (
+                        <span className="muted" style={{ fontSize: 12 }}>Unassigned</span>
+                      )}
+                    </td>
+                    <td>
+                      <ActionButtons 
+                        status={a.status} 
+                        busy={busyId === a.id} 
+                        onAction={(s) => act(a.id, s)} 
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
